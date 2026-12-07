@@ -5,7 +5,7 @@
   build    train the win-probability model and compute the stats files
   serve    start the app in your browser (add --lan to open it on your phone)
   status   show what is in the database and how much space it takes
-  prune    remove games of old patches and without Azir in mid, and shrink the database file
+  prune    remove games of old patches and without Volibear in top, and shrink the database file
   demo     create made-up games so you can try the interface right away
 """
 from __future__ import annotations
@@ -38,7 +38,7 @@ def cmd_crawl(args, settings: Settings) -> None:
     if settings.unknown_platforms:
         print(f"Not servers, left out of PLATFORMS: {', '.join(settings.unknown_platforms)}")
     if settings.unknown_role:
-        print(f"FOCUS_ROLE={settings.unknown_role} in .env isn't a role (mid, top, jungle, bot, support, all); using mid.")
+        print(f"FOCUS_ROLE={settings.unknown_role} in .env isn't a role (top, jungle, mid, bot, support, all); using top.")
     if not platforms:
         sys.exit("PLATFORMS in .env names no known server (for example: PLATFORMS=all or PLATFORMS=euw1,kr,na1).")
     try:
@@ -162,8 +162,9 @@ def cmd_demo(args, settings: Settings) -> None:
     version = f"{dd.version.rsplit('.', 1)[0]}.100.1000"
     focus = None
     if settings.focus_champ:
-        champ = settings.focus_champ if settings.focus_champ in dd.champions else pools.champs["MIDDLE"][0]
-        focus = Focus(champ, "MIDDLE", rate=1.0)
+        role = settings.focus_role or "TOP"
+        champ = settings.focus_champ if settings.focus_champ in dd.champions else pools.champs[role][0]
+        focus = Focus(champ, role, rate=1.0)
         # make sure the focus champion faces many different enemies in the demo
         for role in pools.champs:
             pools.champ_weights[role] = [1.0] * len(pools.champs[role])
@@ -196,7 +197,7 @@ def cmd_prune(args, settings: Settings) -> None:
     before = sum(storage.file_sizes(paths.db))
     focus, role = settings.focus_champ, settings.focus_role
     if settings.unknown_role:
-        print(f"FOCUS_ROLE={settings.unknown_role} in .env isn't a role (mid, top, jungle, bot, support, all); using mid.")
+        print(f"FOCUS_ROLE={settings.unknown_role} in .env isn't a role (top, jungle, mid, bot, support, all); using top.")
     if focus and role:
         removed, other = storage.remove_other_roles(con, focus, role)
         print(storage.role_note(focus, role, removed, other) + "." if removed

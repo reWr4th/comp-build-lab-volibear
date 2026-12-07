@@ -41,7 +41,7 @@ CREATE TABLE IF NOT EXISTS players (
     focus_hits INTEGER DEFAULT 0,     -- ... of which had the focus champion
     focus_share REAL DEFAULT 0,       -- its share of the player's top-5 mastery (0 = not in top 5)
     stage INTEGER DEFAULT 0,          -- 0 new, 1 pinpointed, 2 history queued
-    mid_seen INTEGER DEFAULT 0,       -- seen playing mid in a downloaded game (checked first)
+    mid_seen INTEGER DEFAULT 0,       -- seen in the focus role (top) in a downloaded game (checked first)
     platform TEXT DEFAULT 'euw1'      -- the player's server (euw1, kr, na1...)
 );
 CREATE INDEX IF NOT EXISTS players_crawl ON players(last_crawled);

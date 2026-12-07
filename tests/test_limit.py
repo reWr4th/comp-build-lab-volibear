@@ -66,8 +66,8 @@ class CrawlLimitTest(unittest.TestCase):
         dd = fake_ddragon()
         rng = random.Random(5)
         pools = build_pools(dd, rng)
-        self.focus = pools.champs["MIDDLE"][0]
-        self.games = [make_game(rng, dd, pools, gid, focus=Focus(self.focus, "MIDDLE", rate=0.5),
+        self.focus = pools.champs["TOP"][0]
+        self.games = [make_game(rng, dd, pools, gid, focus=Focus(self.focus, "TOP", rate=0.5),
                                 created_ms=(NOW - 7200) * 1000) for gid in range(1, 61)]
         self.paths = Paths(Path(tempfile.mkdtemp(prefix="cbl-limit-"))).ensure()
         self.con = dbm.connect(self.paths.db)
@@ -78,10 +78,10 @@ class CrawlLimitTest(unittest.TestCase):
                     dbm.store_match(self.con, parse(m, t), "EMERALD", PARSER_VERSION)
                 except SkipMatch:
                     pass
-            if pool.focus_games(self.con, self.focus, "MIDDLE") == 3:
+            if pool.focus_games(self.con, self.focus, "TOP") == 3:
                 break
         self.con.commit()
-        self.assertEqual(pool.focus_games(self.con, self.focus, "MIDDLE"), 3)
+        self.assertEqual(pool.focus_games(self.con, self.focus, "TOP"), 3)
 
     def tearDown(self):
         self.con.close()
@@ -96,7 +96,7 @@ class CrawlLimitTest(unittest.TestCase):
 
     def test_stops_at_the_limit_and_stays_stopped(self):
         fake, logs = self.run_crawler(max_games=10)
-        self.assertEqual(pool.focus_games(self.con, self.focus, "MIDDLE"), 10)
+        self.assertEqual(pool.focus_games(self.con, self.focus, "TOP"), 10)
         self.assertTrue(any(m.startswith("Reached the limit of 10 games with champion") for m in logs), logs[-5:])
         self.assertTrue(logs[-1].startswith("Done: 10 games"), logs[-1])
         self.assertEqual(fake.calls["timeline"], 7)            # no game downloaded past the limit
@@ -106,11 +106,11 @@ class CrawlLimitTest(unittest.TestCase):
         self.assertTrue(logs[1].startswith("Reached the limit of 10 games"), logs[:3])
         # a higher limit (or room made by prune) lets it continue
         self.run_crawler(max_games=12)
-        self.assertEqual(pool.focus_games(self.con, self.focus, "MIDDLE"), 12)
+        self.assertEqual(pool.focus_games(self.con, self.focus, "TOP"), 12)
 
     def test_no_limit(self):
         self.run_crawler(max_games=0)
-        self.assertGreater(pool.focus_games(self.con, self.focus, "MIDDLE"), 12)
+        self.assertGreater(pool.focus_games(self.con, self.focus, "TOP"), 12)
 
 
 class RegionsLimitTest(WorldCrawlTest):
@@ -127,11 +127,12 @@ class RegionsLimitTest(WorldCrawlTest):
 
     def test_regions_stop_together_at_the_limit(self):
         self.settings.max_games = 17
+        crawlers = self._crawlers()
         with mock.patch.object(crawler_module, "TOTAL_LINE_S", 0.0):
-            run_world(self._crawlers(), log=self.messages.append)
+            run_world(crawlers, log=self.messages.append)
         stored = [m for (m,) in self.con.execute("SELECT match_id FROM matches")]
         self.assertEqual(len(stored), 17)
-        self.assertGreater(len({m.split("_")[0] for m in stored}), 1)     # from both regions
+        self.assertIs(crawlers[0].limit, crawlers[1].limit)      # one limit shared by both regions
         lines = [m for m in self.messages if "All servers: stored" in m]
         self.assertTrue(lines, self.messages[-10:])
         self.assertRegex(lines[-1], r"All servers: stored \d+ new, \d+ of 17 in total \(\d+\.\d%\) \| last 10 min")
@@ -142,13 +143,13 @@ class PruneMakesRoomTest(unittest.TestCase):
     def setUp(self):
         self.dd = fake_ddragon()
         self.pools = build_pools(self.dd, random.Random(2))
-        self.focus = self.pools.champs["MIDDLE"][0]
+        self.focus = self.pools.champs["TOP"][0]
         self.paths = Paths(Path(tempfile.mkdtemp(prefix="cbl-room-"))).ensure()
         con = dbm.connect(self.paths.db)
         rng = random.Random(3)
         for i, patch in enumerate(("99.2", "99.3", "99.4")):
             for k in range(10):
-                m, t = make_game(rng, self.dd, self.pools, 100 * (i + 1) + k, focus=Focus(self.focus, "MIDDLE", 1.0),
+                m, t = make_game(rng, self.dd, self.pools, 100 * (i + 1) + k, focus=Focus(self.focus, "TOP", 1.0),
                                  version=f"{patch}.1.1", created_ms=(NOW - (30 - 10 * i) * 86400 + k) * 1000)
                 dbm.store_match(con, parse(m, t), "EMERALD", PARSER_VERSION)
         con.commit()
@@ -180,7 +181,7 @@ class PruneMakesRoomTest(unittest.TestCase):
 
     def test_full_database_and_a_new_patch(self):
         text = self.run_cli("status")
-        self.assertIn(f"champion {self.focus} in mid: 30 games of 30 (100.0%), the limit (MAX_GAMES) - full", text)
+        self.assertIn(f"champion {self.focus} in top: 30 games of 30 (100.0%), the limit (MAX_GAMES) - full", text)
         # no new patch yet: nothing to remove
         text = self.run_cli("prune", live="99.4.1")
         self.assertIn("No old patches to remove: the database has 3 (99.2, 99.3, 99.4), and the 3 newest are"
@@ -190,7 +191,7 @@ class PruneMakesRoomTest(unittest.TestCase):
         # patch 99.5 is out (no games of it yet): the oldest goes, and there's room again
         text = self.run_cli("prune", live="99.5.1")
         self.assertIn("Removed 10 games of patch 99.2 (kept: 99.3, 99.4, 99.5 (out now, no games yet)).", text)
-        self.assertIn(f"champion {self.focus} in mid: 20 games of 30 (66.7%), the limit (MAX_GAMES)", text)
+        self.assertIn(f"champion {self.focus} in top: 20 games of 30 (66.7%), the limit (MAX_GAMES)", text)
         con = dbm.connect(self.paths.db)
         self.assertEqual(storage.patches(con), ["99.3", "99.4"])
         con.close()

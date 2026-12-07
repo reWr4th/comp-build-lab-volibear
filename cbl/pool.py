@@ -1,6 +1,6 @@
 """Pool status: which share of all Plat+ ranked games of the crawl window has been analyzed.
 
-"Analyzed" = downloaded and checked by the crawler (stored when Azir was in it, skipped
+"Analyzed" = downloaded and checked by the crawler (stored when Volibear was in top, skipped
 otherwise). Riot can't list or count games by rank, so the size of the pool is estimated:
 
     ranked games in the crawl window  =  sum over rank groups of
@@ -16,10 +16,10 @@ It uses only the platform host (euw1), never the match host, and only while the 
 checker is ahead of the crawler: when at least SPARE players found to play the champion are
 waiting for the crawler to look at them. So it never slows down the match downloads.
 
-(The share of all games that have Azir can't be measured this way: the crawler skips games
-it already has, so the games it downloads have fewer Azir games than average. Measuring it
-properly would need random games, which cost match requests. So the pool status counts all
-games, and the Azir games are shown next to it.)
+(The share of all games that have Volibear can't be measured this way: the crawler skips
+games it already has, so the games it downloads have fewer Volibear games than average.
+Measuring it properly would need random games, which cost match requests. So the pool status
+counts all games, and the Volibear games are shown next to it.)
 """
 from __future__ import annotations
 
@@ -45,14 +45,14 @@ KEEP_S = 9 * 86400            # a sampled player not read again within 9 days is
 ACTIVITY_KEEP_S = 30 * 86400  # ...and one read twice is used for 30 days (play habits change slowly)
 MIN_ACTIVITY = 60             # players read twice before there is a number
 GROUP_MIN_ACTIVITY = 25       # below this, a rank group uses the games per day of all groups
-CHECKED = "no focus champion"  # skip reason of a game downloaded and checked, without Azir
-OTHER_ROLE = "focus champion in another role"   # ... with Azir, but not in FOCUS_ROLE (e.g. top)
+CHECKED = "no focus champion"  # skip reason of a game downloaded and checked, without Volibear
+OTHER_ROLE = "focus champion in another role"   # ... with Volibear, but not in FOCUS_ROLE (e.g. jungle)
 GROUPS = [("Plat", ("PLATINUM",)), ("Emerald", ("EMERALD",)), ("Diamond", ("DIAMOND",)),
           ("Master+", tuple(APEX_TIERS))]
 GROUP_OF = {t: label for label, tiers in GROUPS for t in tiers}
 PLUS_TIERS = [t for _, tiers in GROUPS for t in tiers]
 LADDERS = len(APEX_TIERS) + len(DIVISION_TIERS) * len(DIVISIONS)
-CHAMP_NAMES = {268: "Azir"}
+CHAMP_NAMES = {106: "Volibear", 268: "Azir"}
 
 
 class PoolMeter:
@@ -204,7 +204,7 @@ def _server_cond(platform: str | None, col: str = "match_id") -> tuple[str, tupl
 
 
 def with_role(focus: int, role: str = "") -> str:
-    """'Azir in mid'."""
+    """'Volibear in top'."""
     return CHAMP_NAMES.get(focus, f"champion {focus}") + (f" in {ROLE_LABELS[role].lower()}" if role else "")
 
 
@@ -221,7 +221,7 @@ def has_focus(alias: str, focus: int, role: str = "") -> tuple[str, tuple]:
 
     Written as `IN (list of games)`, which SQLite works out once per query. A per-game
     `EXISTS (... p.match_id = m.match_id AND p.champ = ? AND p.role = ?)` lets SQLite use the
-    (champ, role) index and read every Azir mid row again for each game: hours on a big
+    (champ, role) index and read every Volibear top row again for each game: hours on a big
     database."""
     sql = (f"{alias}.match_id IN (SELECT match_id FROM participants WHERE champ = ?"
            + (" AND role = ?)" if role else ")"))
@@ -354,11 +354,11 @@ def _round3(x: float) -> int:
 def pool_lines(con: sqlite3.Connection, focus: int, crawl_days: int, platform: str = "euw1",
                role: str = "") -> list[str]:
     name = CHAMP_NAMES.get(focus, f"champion {focus}")
-    games_of = f"{name} {ROLE_LABELS[role].lower()}" if role else name      # "Azir mid"
+    games_of = f"{name} {ROLE_LABELS[role].lower()}" if role else name      # "Volibear top"
     server = PLATFORM_LABELS.get(platform, platform.upper())
     est = pool_estimate(con, focus, crawl_days, platform=platform, role=role)
     if role:
-        name = f"{name} in {ROLE_LABELS[role].lower()}"                       # "with Azir in mid"
+        name = f"{name} in {ROLE_LABELS[role].lower()}"                       # "with Volibear in top"
     if est["ready"]:
         first = (f"Pool status ({server}): {est['coverage']:.2%} of the total matches pool have already been analyzed"
                  f" ({est['analyzed']:,} of ~{_round3(est['pool']):,} Plat+ ranked games from the last"

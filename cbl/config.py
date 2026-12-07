@@ -20,21 +20,22 @@ _ROLE_NAMES = {"mid": "MIDDLE", "middle": "MIDDLE", "top": "TOP", "jungle": "JUN
 
 
 def parse_role(raw) -> tuple[str, str | None]:
-    """FOCUS_ROLE from .env: a role name (mid, top, jungle, bot, support) or 'all'.
+    """FOCUS_ROLE from .env: a role name (top, jungle, mid, bot, support) or 'all'.
     Returns (role as in Riot's data or '' for all roles, the raw value if it's no role)."""
     if raw is None or not str(raw).strip():
-        return "MIDDLE", None
+        return "TOP", None
     role = _ROLE_NAMES.get(str(raw).strip().lower())
-    return ("MIDDLE", str(raw).strip()) if role is None else (role, None)
+    return ("TOP", str(raw).strip()) if role is None else (role, None)
 ROLE_LABELS = {"TOP": "Top", "JUNGLE": "Jungle", "MIDDLE": "Mid", "BOTTOM": "Bot", "UTILITY": "Support"}
 
 RANKED_SOLO_QUEUE_ID = 420
 RANKED_SOLO_QUEUE = "RANKED_SOLO_5x5"
 SUMMONERS_RIFT_MAP_ID = 11
 
-# This version collects only games with this champion (Azir). Set FOCUS_CHAMPION=0 in .env
-# to collect all games like the original Comp Build Lab, or another champion id to switch.
-AZIR = 268
+# This version collects only games with this champion (Volibear) in top lane. Set
+# FOCUS_CHAMPION=0 in .env to collect all games like the original Comp Build Lab, or another
+# champion id to switch.
+VOLIBEAR = 106
 
 # Ladder tiers that are crawled (Platinum and above).
 DIVISION_TIERS = ["PLATINUM", "EMERALD", "DIAMOND"]
@@ -123,13 +124,13 @@ class Settings:
     api_key: str = ""
     platform: str = "euw1"        # League-V4 host (ladders)
     region: str = "europe"         # Match-V5 host (matches, timelines)
-    focus_champ: int = AZIR        # keep only games with this champion (0 = all games)
+    focus_champ: int = VOLIBEAR    # keep only games with this champion (0 = all games)
     crawl_days: int = 28           # only fetch matches from the last N days (~2 patches)
     recrawl_hours: int = 48        # re-check a player's match list after N hours
     ladder_pages: int = 60         # max ladder pages per tier/division
     stats_patches: int = 2         # build stats from the N most recent patches
     keep_patches: int = 3          # the crawler removes games of older patches (0 = keep all)
-    focus_role: str = "MIDDLE"     # keep only games with the champion in this role ("" = any)
+    focus_role: str = "TOP"        # keep only games with the champion in this role ("" = any)
     max_games: int = 65536         # stop collecting at this many games with the champion (0 = no limit)
     unknown_role: str | None = None
     min_games: int = 150           # min games for a champion-role to get a stats file
@@ -150,7 +151,7 @@ class Settings:
             unknown_role=bad_role,
             api_key=os.environ.get("RIOT_API_KEY", "").strip(),
             platform=os.environ.get("PLATFORM", "euw1").strip().lower(),
-            focus_champ=_int("FOCUS_CHAMPION", AZIR),
+            focus_champ=_int("FOCUS_CHAMPION", VOLIBEAR),
             region=os.environ.get("REGION", "europe").strip().lower(),
             crawl_days=_int("CRAWL_DAYS", 28),
             recrawl_hours=_int("RECRAWL_HOURS", 48),

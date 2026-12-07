@@ -28,14 +28,14 @@ PER_PATCH = 30
 
 
 def fill(con, dd, pools, focus):
-    """Games of 4 patches; in each, most have the focus champion in mid, some have it in top,
-    some don't have it. Returns {patch: {"mid"/"other"/"none": [match ids]}}."""
+    """Games of 4 patches; in each, most have the focus champion in top, some have it in mid,
+    some don't have it. Returns {patch: {"main"/"other"/"none": [match ids]}}."""
     rng = random.Random(4)
     ids = {}
     for i, (patch, days) in enumerate(PATCHES.items()):
         for k in range(PER_PATCH):
             gid = 1000 * (i + 1) + k
-            where = "TOP" if k % 6 == 0 else "MIDDLE"
+            where = "MIDDLE" if k % 6 == 0 else "TOP"
             rate = 0.0 if k % 6 == 1 else 1.0
             m, t = make_game(rng, dd, pools, gid, focus=Focus(focus, where, rate=rate),
                              version=f"{patch}.1.1", created_ms=(NOW - days * DAY + k * 60) * 1000)
@@ -44,13 +44,13 @@ def fill(con, dd, pools, focus):
             except SkipMatch:
                 continue
             roles = {p["teamPosition"] for p in m["info"]["participants"] if p["championId"] == focus}
-            kind = "mid" if "MIDDLE" in roles else "other" if roles else "none"
-            ids.setdefault(patch, {"mid": [], "other": [], "none": []})[kind].append(m["metadata"]["matchId"])
+            kind = "main" if "TOP" in roles else "other" if roles else "none"
+            ids.setdefault(patch, {"main": [], "other": [], "none": []})[kind].append(m["metadata"]["matchId"])
     con.commit()
     return ids
 
 
-def every(ids, patch=None, kinds=("mid", "other", "none")):
+def every(ids, patch=None, kinds=("main", "other", "none")):
     return [m for p, by in ids.items() if patch in (None, p) for k in kinds for m in by[k]]
 
 
@@ -58,7 +58,7 @@ class StorageTest(unittest.TestCase):
     def setUp(self):
         self.dd = fake_ddragon()
         self.pools = build_pools(self.dd, random.Random(2))
-        self.focus = self.pools.champs["MIDDLE"][0]
+        self.focus = self.pools.champs["TOP"][0]
         self.paths = Paths(Path(tempfile.mkdtemp(prefix="cbl-store-"))).ensure()
         self.con = dbm.connect(self.paths.db)
         self.ids = fill(self.con, self.dd, self.pools, self.focus)
@@ -109,36 +109,36 @@ class StorageTest(unittest.TestCase):
         self.assertIn("patch 99.1, 99.2", logs[0])
         self.assertEqual(storage.old_patches(self.con, 2), [])
 
-    def test_games_without_azir_in_mid_go(self):
+    def test_games_without_volibear_in_top_go(self):
         since = NOW - 45 * DAY
-        before = (pool.analyzed_games(self.con, self.focus, since, platform="euw1", role="MIDDLE"),
-                  pool.games_by_server(self.con, self.focus, since, role="MIDDLE"))
+        before = (pool.analyzed_games(self.con, self.focus, since, platform="euw1", role="TOP"),
+                  pool.games_by_server(self.con, self.focus, since, role="TOP"))
         logs = []
         n = storage.auto_prune(self.con, Settings(keep_patches=0, focus_champ=self.focus), logs.append)
         other, none = every(self.ids, kinds=("other",)), every(self.ids, kinds=("none",))
         self.assertTrue(other and none)
         self.assertEqual(n, len(other) + len(none))
-        self.assertEqual(logs[0], f"Removed {n} games without champion {self.focus} in mid ({len(other)} with"
+        self.assertEqual(logs[0], f"Removed {n} games without champion {self.focus} in top ({len(other)} with"
                                   f" champion {self.focus} in another role, {len(none)} without champion"
                                   f" {self.focus}) (FOCUS_ROLE in .env).")
         left = {m for (m,) in self.con.execute("SELECT match_id FROM matches")}
-        self.assertEqual(left, set(every(self.ids, kinds=("mid",))))
-        # recorded as checked games, not as games with the champion in mid
+        self.assertEqual(left, set(every(self.ids, kinds=("main",))))
+        # recorded as checked games, not as games with the champion in top
         self.assertEqual(self.con.execute("SELECT COUNT(*) FROM pruned WHERE focus = 0").fetchone()[0], n)
-        after = (pool.analyzed_games(self.con, self.focus, since, platform="euw1", role="MIDDLE"),
-                 pool.games_by_server(self.con, self.focus, since, role="MIDDLE"))
+        after = (pool.analyzed_games(self.con, self.focus, since, platform="euw1", role="TOP"),
+                 pool.games_by_server(self.con, self.focus, since, role="TOP"))
         self.assertEqual(after, before)
         # nothing left to do the second time
-        self.assertEqual(storage.remove_other_roles(self.con, self.focus, "MIDDLE"), (0, 0))
+        self.assertEqual(storage.remove_other_roles(self.con, self.focus, "TOP"), (0, 0))
 
     def test_the_crawler_skips_other_roles_before_the_timeline(self):
         rng = random.Random(5)
-        top = [make_game(rng, self.dd, self.pools, gid, focus=Focus(self.focus, "TOP", rate=1.0),
+        other = [make_game(rng, self.dd, self.pools, gid, focus=Focus(self.focus, "MIDDLE", rate=1.0),
                          version="99.4.1.1", created_ms=(NOW - 3600) * 1000) for gid in range(8000, 8004)]
-        fake = FakeRiot(top, self.focus)
+        fake = FakeRiot(other, self.focus)
         c = FocusCrawler(fake, self.con, Settings(focus_champ=self.focus), log=lambda m: None,
                          db_path=self.paths.db)
-        for m, _ in top:
+        for m, _ in other:
             mid = m["metadata"]["matchId"]
             c.process_one(mid, "EMERALD", None)
             self.assertEqual(self.con.execute("SELECT reason FROM skipped WHERE match_id = ?", (mid,)).fetchone()[0],
@@ -147,7 +147,7 @@ class StorageTest(unittest.TestCase):
         self.assertEqual(fake.calls["timeline"], 0)      # 1 request each instead of 2
         self.assertEqual((c.hits, c.matches_checked, c.stored), (0, 4, 0))
         # with FOCUS_ROLE=all they would count
-        c2 = FocusCrawler(FakeRiot(top, self.focus), self.con, Settings(focus_champ=self.focus, focus_role=""),
+        c2 = FocusCrawler(FakeRiot(other, self.focus), self.con, Settings(focus_champ=self.focus, focus_role=""),
                           log=lambda m: None, db_path=self.paths.db)
         c2.process_one("EUW1_8000", "EMERALD", None)
         self.assertEqual(c2.stored, 1)
@@ -168,7 +168,7 @@ class StorageTest(unittest.TestCase):
 
     def test_the_crawler_removes_old_patches_on_its_own(self):
         rng = random.Random(9)
-        games = [make_game(rng, self.dd, self.pools, gid, focus=Focus(self.focus, "MIDDLE", rate=0.5),
+        games = [make_game(rng, self.dd, self.pools, gid, focus=Focus(self.focus, "TOP", rate=0.5),
                            version="99.4.1.1", created_ms=(NOW - 3600) * 1000) for gid in range(9000, 9030)]
         logs = []
         settings = Settings(focus_champ=self.focus, ladder_pages=2, keep_patches=3)
@@ -177,7 +177,7 @@ class StorageTest(unittest.TestCase):
         c.run()
         self.assertTrue(any(f"Removed {len(every(self.ids, kinds=('other', 'none')))} games without" in m
                             for m in logs), logs[:5])
-        mids_991 = len(self.ids["99.1"]["mid"])
+        mids_991 = len(self.ids["99.1"]["main"])
         self.assertTrue(any(f"Removed {mids_991} games of patch 99.1" in m for m in logs), logs[:5])
         self.assertEqual(storage.patches(self.con), ["99.2", "99.3", "99.4"])
         self.assertFalse(storage.crawler_running(self.con))     # cleared when it stopped
@@ -221,19 +221,19 @@ class StorageTest(unittest.TestCase):
             self.con = dbm.connect(self.paths.db)
         text = out.getvalue()
         other, none = every(self.ids, kinds=("other",)), every(self.ids, kinds=("none",))
-        self.assertIn(f"Removed {len(other) + len(none)} games without champion {self.focus} in mid", text)
-        self.assertIn(f"Removed {len(self.ids['99.1']['mid'])} games of patch 99.1 (kept: 99.2, 99.3, 99.4).", text)
+        self.assertIn(f"Removed {len(other) + len(none)} games without champion {self.focus} in top", text)
+        self.assertIn(f"Removed {len(self.ids['99.1']['main'])} games of patch 99.1 (kept: 99.2, 99.3, 99.4).", text)
         self.assertIn("The crawler is running, so the file can't be made smaller now", text)
-        self.assertIn(f"Every game has champion {self.focus} in mid: nothing to remove for FOCUS_ROLE.", text)
-        self.assertIn(f"Removed {len(self.ids['99.2']['mid'])} games of patch 99.2 (kept: 99.3, 99.4).", text)
+        self.assertIn(f"Every game has champion {self.focus} in top: nothing to remove for FOCUS_ROLE.", text)
+        self.assertIn(f"Removed {len(self.ids['99.2']['main'])} games of patch 99.2 (kept: 99.3, 99.4).", text)
         self.assertIn("Database: ", text)
         self.assertIn("Storage: ", text)
         self.assertIn("games removed (old patches, or without the champion in its role", text)
 
 
 class BigDatabaseTest(unittest.TestCase):
-    """The role checks must stay fast with thousands of Azir mid games: a per-game subquery
-    that SQLite answers from the (champ, role) index reads every Azir mid row again for each
+    """The role checks must stay fast with thousands of Volibear top games: a per-game subquery
+    that SQLite answers from the (champ, role) index reads every Volibear top row again for each
     game, which took hours on a real database."""
 
     def test_role_checks_are_fast(self):
@@ -244,22 +244,22 @@ class BigDatabaseTest(unittest.TestCase):
         for g in range(8000):
             mid = f"EUW1_{1_000_000 + g}"
             matches.append((mid, "99.4", NOW - 3600 - g, 1800, 100, "EMERALD", b"", b"", b"", 1))
-            azir = "MIDDLE" if g % 6 else "TOP"
+            main = "TOP" if g % 6 else "MIDDLE"
             for pid in range(1, 11):
                 role = roles[(pid - 1) % 5]
-                champ = 268 if pid <= 5 and role == azir else rng.randint(300, 900)
+                champ = 106 if pid <= 5 and role == main else rng.randint(300, 900)
                 parts.append((mid, pid, 100 if pid <= 5 else 200, champ, role, 1, "", 0, 0, "", "", 0, 0, 0, 0))
         con.executemany("INSERT INTO matches(match_id, patch, created, duration, winner, tier, frames, pgold, pur,"
                         " parser) VALUES (?,?,?,?,?,?,?,?,?,?)", matches)
         con.executemany("INSERT INTO participants VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)", parts)
         con.commit()
-        has, args = pool.has_focus("m", 268, "MIDDLE")
+        has, args = pool.has_focus("m", 106, "TOP")
         plan = " ".join(r[-1] for r in con.execute(f"EXPLAIN QUERY PLAN SELECT 1 FROM matches m WHERE {has}", args))
         self.assertNotIn("CORRELATED", plan)
         t = time.time()
-        self.assertEqual(pool.stored_games(con, 268, 0, role="MIDDLE"), 8000 - 1334)
-        self.assertEqual(pool.games_by_server(con, 268, 0, role="MIDDLE"), {"euw1": 8000 - 1334})
-        self.assertEqual(storage.remove_other_roles(con, 268, "MIDDLE"), (1334, 1334))
+        self.assertEqual(pool.stored_games(con, 106, 0, role="TOP"), 8000 - 1334)
+        self.assertEqual(pool.games_by_server(con, 106, 0, role="TOP"), {"euw1": 8000 - 1334})
+        self.assertEqual(storage.remove_other_roles(con, 106, "TOP"), (1334, 1334))
         self.assertLess(time.time() - t, 5.0)
         con.close()
 

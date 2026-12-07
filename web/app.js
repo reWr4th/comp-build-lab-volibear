@@ -709,7 +709,7 @@ function applyFocus() {
     for champ select, then a build that changes as enemies get fed, all from games with ${esc(f.name)}.`;
   $("#back").textContent = "Change enemies";
   S.me.champ = f.key;
-  if (!S.me.role || !((S.meta.coverage || {})[f.key] || {})[S.me.role]) S.me.role = mainRole(f.key) || S.me.role || "MIDDLE";
+  if (!S.me.role || !((S.meta.coverage || {})[f.key] || {})[S.me.role]) S.me.role = mainRole(f.key) || S.me.role || "TOP";
 }
 
 async function init() {

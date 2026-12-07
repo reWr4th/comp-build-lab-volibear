@@ -1,7 +1,7 @@
 """Keeping the database small.
 
 Only the newest patches are used (the build reads the 2 newest), so games of older patches
-are removed, and so are games without the champion in the focus role (FOCUS_ROLE, mid):
+are removed, and so are games without the champion in the focus role (FOCUS_ROLE, top):
 by the crawler on its own, and by `python -m cbl prune`, which also gives the freed space
 back to the disk. A removed game leaves a small record in `pruned` (its ID, date, rank and
 whether it counted as a game with the champion in the focus role), so the crawler never
@@ -76,7 +76,7 @@ def old_patches(con: sqlite3.Connection, keep: int, live: str | None = None) -> 
 
 
 def limit_line(con: sqlite3.Connection, settings: Settings) -> str | None:
-    """'Azir in mid: 40,000 games of 65,536 (61.0%), the limit (MAX_GAMES)'."""
+    """'Volibear in top: 40,000 games of 65,536 (61.0%), the limit (MAX_GAMES)'."""
     if not settings.focus_champ:
         return None
     n = pool.focus_games(con, settings.focus_champ, settings.focus_role)
@@ -120,7 +120,7 @@ def remove_patches(con: sqlite3.Connection, old: list[str], focus: int, role: st
 
 
 def remove_other_roles(con: sqlite3.Connection, focus: int, role: str) -> tuple[int, int]:
-    """Remove the games without the champion in `role` (e.g. Azir top, or games without Azir
+    """Remove the games without the champion in `role` (e.g. Volibear jungle, or games without it
     brought from the original version). Returns (removed, of which with it in another role)."""
     if not focus or not role:
         return 0, 0

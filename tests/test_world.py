@@ -230,7 +230,7 @@ def server_games(rng, dd, pools, focus, server, first_id, n):
     """Made-up games of one server: match IDs and players carry the server's name."""
     out = []
     for gid in range(first_id, first_id + n):
-        m, t = make_game(rng, dd, pools, gid, focus=Focus(focus, "MIDDLE", rate=0.5), created_ms=NOW_MS - 7200_000)
+        m, t = make_game(rng, dd, pools, gid, focus=Focus(focus, "TOP", rate=0.5), created_ms=NOW_MS - 7200_000)
         mid = f"{server.upper()}_{gid}"
         puuids = [f"{server}|{u}" for u in m["metadata"]["participants"]]
         for doc in (m, t):
@@ -250,7 +250,7 @@ class WorldCrawlTest(unittest.TestCase):
         dd = fake_ddragon()
         rng = random.Random(11)
         pools = build_pools(dd, rng)
-        self.focus = pools.champs["MIDDLE"][0]
+        self.focus = pools.champs["TOP"][0]
         self.servers = ["euw1", "eun1", "kr"]
         self.games = {s: server_games(rng, dd, pools, self.focus, s, 1000 * (i + 1), 30)
                       for i, s in enumerate(self.servers)}

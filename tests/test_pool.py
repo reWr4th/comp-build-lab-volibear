@@ -12,7 +12,7 @@ from cbl.config import APEX_TIERS, DIVISION_TIERS, DIVISIONS, Paths, Settings
 from cbl.crawler import FocusCrawler, Screener
 from cbl.riot import RiotHTTPError
 
-AZIR = 268
+VOLIBEAR = 106
 
 
 class FakeLadder:
@@ -60,7 +60,7 @@ class PoolTestBase(unittest.TestCase):
     def setUp(self):
         self.paths = Paths(Path(tempfile.mkdtemp())).ensure()
         self.con = dbm.connect(self.paths.db)
-        self.settings = Settings(focus_champ=AZIR)
+        self.settings = Settings(focus_champ=VOLIBEAR)
         self.clock = [1_790_000_000]
         patcher = mock.patch.object(dbm, "now", lambda: int(self.clock[0]))
         patcher.start()
@@ -161,7 +161,7 @@ class MeterTest(PoolTestBase):
 
 class ScreenerTest(PoolTestBase):
     def test_screener_measures_only_when_ahead(self):
-        sc = Screener(self.client, self.con, self.settings, AZIR, log=lambda msg: None)
+        sc = Screener(self.client, self.con, self.settings, VOLIBEAR, log=lambda msg: None)
         self.con.execute("INSERT INTO players(puuid, tier) VALUES ('ladder-1', 'PLATINUM')")
         self.con.commit()
         for _ in range(5):
@@ -176,7 +176,7 @@ class ScreenerTest(PoolTestBase):
 
 
 class EstimateTest(PoolTestBase):
-    def fill(self, players_per_group=100000, games_per_day=2.0, azir=500, checked=4000):
+    def fill(self, players_per_group=100000, games_per_day=2.0, focus=500, checked=4000):
         groups = {"Plat": "PLATINUM", "Emerald": "EMERALD", "Diamond": "DIAMOND", "Master+": "MASTER"}
         for label, tier in groups.items():
             self.con.execute("INSERT INTO pool_ladder VALUES (?,?,?,1,?,3)", (tier, "", players_per_group, dbm.now()))
@@ -190,20 +190,20 @@ class EstimateTest(PoolTestBase):
                 self.con.execute("INSERT OR IGNORE INTO pool_ladder VALUES (?,?,0,0,?,3)", (tier, div, dbm.now()))
         for tier in ("GRANDMASTER", "CHALLENGER"):
             self.con.execute("INSERT OR IGNORE INTO pool_ladder VALUES (?,?,0,1,?,1)", (tier, "", dbm.now()))
-        # stored games with Azir (IDs 1000000+) and checked games without (skipped)
-        for i in range(azir):
+        # stored games with Volibear (IDs 1000000+) and checked games without (skipped)
+        for i in range(focus):
             mid = f"EUW1_{1000000 + i}"
             self.con.execute("INSERT INTO matches(match_id, created, tier) VALUES (?,?,?)",
                              (mid, dbm.now() - 3600, "EMERALD" if i % 2 else "DIAMOND"))
-            self.con.execute("INSERT INTO participants(match_id, pid, champ) VALUES (?,1,?)", (mid, AZIR))
+            self.con.execute("INSERT INTO participants(match_id, pid, champ) VALUES (?,1,?)", (mid, VOLIBEAR))
         self.con.executemany("INSERT INTO skipped VALUES (?, 'no focus champion')",
-                             [(f"EUW1_{2000000 + i}",) for i in range(checked - azir)])
+                             [(f"EUW1_{2000000 + i}",) for i in range(checked - focus)])
         self.con.execute("INSERT INTO skipped VALUES ('EUW1_3000000', 'remake')")   # not a pool game
         self.con.commit()
 
     def test_estimate(self):
         self.fill()
-        est = pool.pool_estimate(self.con, AZIR, 28)
+        est = pool.pool_estimate(self.con, VOLIBEAR, 28)
         self.assertTrue(est["ready"])
         # 4 groups x 100,000 players x 2 games a day x 28 days / 10 players a game
         expected = 4 * 100000 * 2.0 * 28 / 10
@@ -212,31 +212,31 @@ class EstimateTest(PoolTestBase):
         self.assertAlmostEqual(est["coverage"], 4000 / expected, places=5)
         self.assertLessEqual(est["cov_low"], est["coverage"])
         self.assertGreaterEqual(est["cov_high"], est["coverage"])
-        lines = pool.pool_lines(self.con, AZIR, 28)
+        lines = pool.pool_lines(self.con, VOLIBEAR, 28)
         self.assertTrue(lines[0].startswith(
             "Pool status (EUW): 0.18% of the total matches pool have already been analyzed (4,000 of ~2,240,000"
-            " Plat+ ranked games from the last 28 days, 500 of them with Azir"), lines[0])
-        self.assertIn("Azir games by rank (EUW): Plat 0%, Emerald 50%, Diamond 50%, Master+ 0%"
+            " Plat+ ranked games from the last 28 days, 500 of them with Volibear"), lines[0])
+        self.assertIn("Volibear games by rank (EUW): Plat 0%, Emerald 50%, Diamond 50%, Master+ 0%"
                       " | all Plat+ games: Plat 25%, Emerald 25%, Diamond 25%, Master+ 25%", lines[1])
 
     def test_not_ready_says_what_is_missing(self):
-        lines = pool.pool_lines(self.con, AZIR, 28)
+        lines = pool.pool_lines(self.con, VOLIBEAR, 28)
         self.assertTrue(lines[0].startswith("Pool status (EUW): still measuring the pool (ladders counted 0/15"))
-        self.assertFalse(pool.pool_estimate(self.con, AZIR, 28)["ready"])
+        self.assertFalse(pool.pool_estimate(self.con, VOLIBEAR, 28)["ready"])
 
     def test_games_older_than_the_window_do_not_count(self):
-        self.fill(azir=10, checked=20)     # recent games: IDs from 1,000,000 up
+        self.fill(focus=10, checked=20)     # recent games: IDs from 1,000,000 up
         # match IDs grow with time: a stored game from 40 days ago has a lower ID...
         self.con.execute("INSERT INTO matches(match_id, created, tier) VALUES ('EUW1_500000', ?, 'DIAMOND')",
                          (dbm.now() - 40 * 86400,))
-        self.con.execute("INSERT INTO participants(match_id, pid, champ) VALUES ('EUW1_500000', 1, ?)", (AZIR,))
+        self.con.execute("INSERT INTO participants(match_id, pid, champ) VALUES ('EUW1_500000', 1, ?)", (VOLIBEAR,))
         # ...and so do checked games played before it, which then don't count either
         self.con.executemany("INSERT INTO skipped VALUES (?, 'no focus champion')",
                              [(f"EUW1_{400000 + i}",) for i in range(5)])
-        self.assertEqual(pool.analyzed_games(self.con, AZIR, dbm.now() - 28 * 86400), (20, 10))
+        self.assertEqual(pool.analyzed_games(self.con, VOLIBEAR, dbm.now() - 28 * 86400), (20, 10))
         # with no stored game older than the window, every checked game counts
         self.con.execute("DELETE FROM matches WHERE match_id = 'EUW1_500000'")
-        self.assertEqual(pool.analyzed_games(self.con, AZIR, dbm.now() - 28 * 86400), (25, 10))
+        self.assertEqual(pool.analyzed_games(self.con, VOLIBEAR, dbm.now() - 28 * 86400), (25, 10))
 
 
 if __name__ == "__main__":

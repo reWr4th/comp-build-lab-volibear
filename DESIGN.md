@@ -1,51 +1,57 @@
-# Comp Build Lab for Azir — Design
+# Comp Build Lab for Volibear — Design
 
 A local app that recommends runes, summoner spells, starter, boots and a full item build
-for **Azir** against **a specific enemy composition**, and updates the build during the game
-as enemies get fed or fall behind.
+for **Volibear in top lane** against **a specific enemy composition**, and updates the build
+during the game as enemies get fed or fall behind. Made from the Azir version
+(comp-build-lab-azir); only the champion and role defaults and the texts differ.
 
 Data scope: **all servers, Ranked Solo/Duo (queue 420), Platinum and above, only games with
-Azir**, the two most recent patches. The champion is a setting (`FOCUS_CHAMPION`, default 268 =
-Azir; 0 = all games, which is the original Comp Build Lab).
+Volibear in top**, the two most recent patches. The champion and role are settings
+(`FOCUS_CHAMPION`, default 106 = Volibear, 0 = all games, which is the original Comp Build
+Lab; `FOCUS_ROLE`, default top).
 
-## 0. Focus mode: collecting only Azir games
+## 0. Focus mode: collecting only Volibear games
 
-Match-V5 match histories can't be filtered by champion, and Azir is in ~3% of games, so
-crawling random players wastes ~97% of the match requests. Instead:
+Match-V5 match histories can't be filtered by champion, and Volibear (top) is in ~4% of Plat+
+games (4.2% on lolalytics, patch 16.23), so crawling random players wastes ~96% of the match
+requests. Instead:
 
 Every game costs 2 match requests (match + timeline; the timeline has no champions, so the
-match comes first), so the ceiling is 50 Azir games per 2 minutes. To approach it:
+match comes first), so the ceiling is 50 Volibear games per 2 minutes. To approach it:
 
 1. **Screener thread** (one per server, on its platform host `euw1`, `kr`..., each with its
    own rate budget): takes Plat+ ladder
    players with the same tier mix as before and fetches their **top 10 champions by mastery**
-   (Champion-Mastery-V4 top). A player is an Azir player only if Azir is in that top 10; we
-   keep his points, his share of the top-10 points and the last time he played Azir. Order:
-   Azir players met in games (rank check first, League-V4 entries by PUUID), then the mid
-   laners of downloaded games (rank checked only if Azir is in their top 10), then ladder
-   players.
-2. **Pinpoint** (the region's work thread, regional host `europe`, `asia`...): for an Azir
-   player who played him
+   (Champion-Mastery-V4 top). A player is a Volibear player only if Volibear is in that top
+   10; we keep his points, his share of the top-10 points and the last time he played
+   Volibear. Order: Volibear players met in games (rank check first, League-V4 entries by
+   PUUID), then the top laners of downloaded games (the focus role; rank checked only if
+   Volibear is in their top 10), then ladder players.
+2. **Pinpoint** (the region's work thread, regional host `europe`, `asia`...): for a
+   Volibear player who played him
    within the crawl window (28 days), ask only for the ranked games that started between 90
    minutes before and 10 minutes after that last play time (1-3 IDs). Each match is
-   downloaded; the timeline only if Azir is in it. A hit confirms a ranked Azir player.
-3. **Expand**: confirmed players (and Azir players met in stored games) get up to 300 ranked
+   downloaded; the timeline only if Volibear is in it, in top. A hit confirms a ranked
+   Volibear player.
+3. **Expand**: confirmed players (and Volibear players met in stored games) get up to 300 ranked
    match IDs queued (3 pages of 100). The queue is processed best first, by (hits + 1) /
    (checked + 2) of the player it came from. After 8 checked games, a player below a 15% hit
    rate has the rest of his queue dropped and is not revisited; good players are revisited
-   after 48 hours (12 hours if at least half of their games have Azir).
+   after 48 hours (12 hours if at least half of their games have Volibear in top).
 4. **Explore when idle**: with no queue and no player to follow, 20 recent ranked games of a
-   random Plat+ player are queued (lowest priority). ~3% of random games have Azir, and each
-   one stored adds a confirmed Azir player, so the match budget is never wasted waiting.
-5. Stats files are built only for Azir (all roles with enough games). The roles of every
+   random Plat+ player are queued (lowest priority). ~4% of random games have Volibear in
+   top, and each one stored adds a confirmed Volibear player, so the match budget is never
+   wasted waiting.
+5. Stats files are built only for Volibear (top, the only role kept). The roles of every
    other champion are still recorded, so the app can pre-select your laner.
-6. The app has Azir selected and locked as your champion.
+6. The app has Volibear selected and locked as your champion.
 
 **Ranks.** Tiers are picked with fixed weights (Platinum 42%, Emerald 36%, Diamond 16%,
 Master 4.5%, Grandmaster 1%, Challenger 0.5%) for ladder checks, expansions, pinpoints and
-exploring. Diamond+ is about 13% of Plat+ players (late 2026) but gets 22% because Azir is
-played more there; population weights were considered and rejected because they would move
-checks from where Azir players are most common to where they are rarest.
+exploring. Diamond+ is about 13% of Plat+ players (late 2026) but gets 22%. The weights come
+from the Azir version, where Azir is played more in high ranks; they are kept here so every
+Plat+ tier stays covered (population weights would let Platinum and Emerald take almost
+everything).
 
 **Servers.** Riot's rate limits apply per routing value, so every server's platform host
 (ladders, mastery, ranks) and every world region's match host has its own budget. The
@@ -55,8 +61,9 @@ all in parallel (`run_world`). A player's server is stored with him (`players.pl
 from the ladder or from the match ID `EUW1_...` of the game he was met in); each checker only
 takes players of its server, and each work thread only players and queued match IDs of its
 region's servers, so every request goes to the host that serves it. One server alone runs
-out: after ~18k Azir games on EUW (about half of its Plat+ Azir games of a month) the hit
-rate fell to single digits and 50-90 games came in per hour. With all servers the crawler
+out: in the Azir version, after ~18k games on EUW (about half of its Plat+ Azir games of a
+month) the hit rate fell to single digits and 50-90 games came in per hour. With all servers
+the crawler
 has four match budgets and a much larger pool. In a simulation (`sim/world_sim.py`, not in
 the repository) where EUW alone had fallen to a 3% hit rate and ~30 games per hour, adding 8
 other servers gave ~2,500 per hour; the simulated servers were small and fresh, so the real
@@ -73,7 +80,7 @@ lower threshold would only show the same estimates with more noise.
 
 **Pool status** (`cbl/pool.py`, printed every 15 minutes and by `status`): the share of all
 Plat+ EUW ranked games (the home server, `PLATFORM`) of the crawl window that the crawler has downloaded and checked
-(stored with Azir + skipped without). Skipped games keep no date, but match IDs grow with
+(stored with Volibear in top + skipped without). Skipped games keep no date, but match IDs grow with
 time, so the newest stored game older than the window marks the cut among skipped IDs too.
 Riot can't list games by rank, so the pool size is estimated per rank group as
 `players × ranked games per player per day × days / 10`:
@@ -84,16 +91,17 @@ Riot can't list games by rank, so the pool size is estimated per rank group as
   with their wins + losses, read again by PUUID a day later (ratio estimate, kept 30 days).
 
 The meter runs in the player checker's thread, sends only platform requests, at most one
-every 10 s, and only while at least 10 players found to play Azir wait for the crawler (the
+every 10 s, and only while at least 10 players found to play Volibear wait for the crawler (the
 checker is ahead, so the time it takes isn't needed). With the meter off, the crawler sends
 exactly the same requests as before (checked in a simulation).
 
-Two ways to estimate the share of all *Azir* games stored were tried and rejected, because
-the crawler's own downloads are not a random sample of games: counting how often Azir games
-in other players' histories were already stored (capture-recapture) re-finds the crawler's
-own neighbourhood and said 99% when the truth was 10%; measuring the Azir share in the
-downloaded games misses the Azir games already stored (they are skipped) and came out ~40%
-low. A correct share needs random games, which cost match requests.
+Two ways to estimate the share of all *Volibear* games stored were tried (in the Azir
+version) and rejected, because the crawler's own downloads are not a random sample of games:
+counting how often the champion's games in other players' histories were already stored
+(capture-recapture) re-finds the crawler's own neighbourhood and said 99% when the truth was
+10%; measuring the champion's share in the downloaded games misses the games already stored
+(they are skipped) and came out ~40% low. A correct share needs random games, which cost
+match requests.
 
 ---
 
@@ -245,21 +253,22 @@ crawler  ──►  SQLite (data/cbl.db)  ──►  build  ──►  data/stat
                                                                                     └── Live Client API (127.0.0.1:2999)
 ```
 
-- **Crawler** (`python -m cbl crawl`): finds Plat+ Azir players (section 0), fetches their
-  ranked match IDs (Match-V5), then each match with Azir + its timeline. It stores only
+- **Crawler** (`python -m cbl crawl`): finds Plat+ Volibear players (section 0), fetches
+  their ranked match IDs (Match-V5), then each match with Volibear in top + its timeline.
+  It stores only
   what the pipeline needs: participants (champion, role, runes, spells, win), per-minute
   team counters, per-minute gold of each player, and every purchase with its time.
   Resumable; honours Riot's rate-limit headers and `Retry-After`; re-downloads answers that
   arrive cut off, waits out lost connections, and logs (rather than stops on) anything
   unexpected in `data/crawler_errors.log`.
-  Role: only games with Azir in `FOCUS_ROLE` (mid) are kept. Match lists can't be
-  filtered by champion or role, so the match summary is downloaded and, if Azir is in
-  another role, the game is skipped (`focus champion in another role`) before its
-  timeline: 1 request instead of 2, and no hit for the player it came from, so players
-  who play Azir elsewhere are dropped by the hit-rate rule. The pool status counts such
-  games as analyzed, not as Azir mid games.
+  Role: only games with Volibear in `FOCUS_ROLE` (top) are kept. Match lists can't be
+  filtered by champion or role, so the match summary is downloaded and, if Volibear is in
+  another role (jungle, mostly), the game is skipped (`focus champion in another role`)
+  before its timeline: 1 request instead of 2, and no hit for the player it came from, so
+  players who play Volibear elsewhere are dropped by the hit-rate rule. The pool status
+  counts such games as analyzed, not as Volibear top games.
   Limit: `MAX_GAMES` (65,536 = 2^16, close to the ~60k games the matchup effects need)
-  caps the Azir mid games in the database. `GameLimit` is shared by the regions: a slot is
+  caps the Volibear top games in the database. `GameLimit` is shared by the regions: a slot is
   reserved after a game passes the role check and before its timeline is downloaded, kept
   if the game is stored and given back if not, so the regions stop at exactly the limit
   and nothing is downloaded past it. Full means the run ends; the next run ends at once.
@@ -269,7 +278,7 @@ crawler  ──►  SQLite (data/cbl.db)  ──►  build  ──►  data/stat
   Storage (`cbl/storage.py`): a game is ~5 KB (compressed int32 blobs + 10 participant
   rows), ~3 KB more in the build tables while it's in the build's patches. The build reads
   only the `STATS_PATCHES` newest patches, so the crawler deletes games of patches older
-  than the `KEEP_PATCHES` (3) newest, and games without Azir in `FOCUS_ROLE`, at the start
+  than the `KEEP_PATCHES` (3) newest, and games without Volibear in `FOCUS_ROLE`, at the start
   and every 6 hours. A deleted game leaves a
   row in `pruned` (ID, date, rank, had-the-champion), which the queue checks and the pool
   status count, so nothing is downloaded twice and coverage figures don't drop; IDs of

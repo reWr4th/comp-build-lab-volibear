@@ -1,4 +1,4 @@
-"""Focus mode (Azir version): the crawler must keep only games with the focus champion,
+"""Focus mode (Volibear version): the crawler must keep only games with the focus champion,
 only download match lists of players who play it, and the build must only make its stats."""
 import copy
 import random
@@ -78,8 +78,8 @@ class FocusCrawlerTest(unittest.TestCase):
         dd = fake_ddragon()
         rng = random.Random(5)
         pools = build_pools(dd, rng)
-        focus = pools.champs["MIDDLE"][0]
-        games = [make_game(rng, dd, pools, gid, focus=Focus(focus, "MIDDLE", rate=0.5),
+        focus = pools.champs["TOP"][0]
+        games = [make_game(rng, dd, pools, gid, focus=Focus(focus, "TOP", rate=0.5),
                            created_ms=NOW_MS - 7200_000) for gid in range(1, 61)]
         fake = FakeRiot(games, focus)
         paths = Paths(Path(tempfile.mkdtemp(prefix="cbl-focus-"))).ensure()
@@ -198,7 +198,7 @@ class FocusCrawlerTest(unittest.TestCase):
         self.assertIsNone(c.next_expand())
         con.close()
 
-    def test_best_pending_and_mid_players(self):
+    def test_best_pending_and_top_players(self):
         c, con = self._crawler()
         con.executemany("INSERT INTO players(puuid, tier, focus_seen, focus_hits) VALUES (?, 'EMERALD', ?, ?)",
                         [("good", 10, 8), ("weak", 10, 2)])
@@ -215,12 +215,12 @@ class FocusCrawlerTest(unittest.TestCase):
             con.execute("DELETE FROM pending WHERE match_id = ?", (row[0],))
         self.assertEqual(order, ["EUW1_good", "EUW1_new", "EUW1_weak", "EUW1_explore"])
         match = {"info": {"participants": [
-            {"championId": 1, "puuid": "mid-a", "teamPosition": "MIDDLE"},
-            {"championId": 2, "puuid": "top-a", "teamPosition": "TOP"},
-            {"championId": 7, "puuid": "azir-player", "teamPosition": "MIDDLE"}]}}
+            {"championId": 1, "puuid": "top-a", "teamPosition": "TOP"},
+            {"championId": 2, "puuid": "mid-a", "teamPosition": "MIDDLE"},
+            {"championId": 7, "puuid": "volibear-player", "teamPosition": "TOP"}]}}
         self.assertTrue(c._accept(match, None))
-        mids = {p for (p,) in con.execute("SELECT puuid FROM players WHERE mid_seen = 1")}
-        self.assertEqual(mids, {"mid-a"})
+        scouted = {p for (p,) in con.execute("SELECT puuid FROM players WHERE mid_seen = 1")}
+        self.assertEqual(scouted, {"top-a"})       # top laners: likely players of a top laner
         con.close()
 
 
@@ -232,8 +232,8 @@ class LockTest(unittest.TestCase):
         dd = fake_ddragon()
         rng = random.Random(8)
         pools = build_pools(dd, rng)
-        focus = pools.champs["MIDDLE"][0]
-        match, timeline = make_game(rng, dd, pools, 1, focus=Focus(focus, "MIDDLE", rate=1.0))
+        focus = pools.champs["TOP"][0]
+        match, timeline = make_game(rng, dd, pools, 1, focus=Focus(focus, "TOP", rate=1.0))
         paths = Paths(Path(tempfile.mkdtemp(prefix="cbl-lock-"))).ensure()
         con = dbm.connect(paths.db)
         con.execute("INSERT INTO players(puuid, tier) VALUES ('p', 'EMERALD')")

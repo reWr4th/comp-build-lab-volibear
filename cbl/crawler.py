@@ -1,15 +1,16 @@
 """Crawlers: Plat+ ladders -> players -> ranked match IDs -> match + timeline -> database.
 
 Crawler        all games of Plat+ players (the original Comp Build Lab).
-FocusCrawler   only games with one champion (Azir). Riot's match history can't be filtered
-               by champion, so it first finds players who play Azir:
-               - a "screener" thread checks Plat+ ladder players' Azir mastery (points and
-                 last time played). It uses the platform host (euw1), whose rate limit is
-                 separate from the match data host (europe), so it costs no match requests;
-               - the main thread downloads the match histories of recent Azir players and
-                 keeps only matches with Azir in them. Azir players met in those matches are
-                 added too (after a rank check). Players whose games rarely have Azir are
-                 not revisited.
+FocusCrawler   only games with one champion (Volibear) in one role (top). Riot's match
+               history can't be filtered by champion, so it first finds players who play
+               Volibear:
+               - a "screener" thread checks Plat+ ladder players' Volibear mastery (points
+                 and last time played). It uses the platform host (euw1), whose rate limit
+                 is separate from the match data host (europe), so it costs no match requests;
+               - the main thread downloads the match histories of recent Volibear players
+                 and keeps only matches with Volibear in top. Volibear players met in those
+                 matches are added too (after a rank check). Players whose games rarely
+                 have Volibear in top are not revisited.
 
 Both are resumable: stop with Ctrl+C and start again any time.
 """
@@ -35,8 +36,9 @@ PENDING_TARGET = 150   # keep about this many match IDs queued
 APEX_REFRESH_S = 3 * 24 * 3600
 # Share of the player picks given to each tier (ladder checks, history downloads), so every
 # Plat+ tier is covered instead of the apex ladders dominating. Diamond and Master+ get a
-# bit more than their share of Plat+ players (about 11% and 2% in late 2026): Azir is played
-# more there, so these weights likely find more of his games than population shares would.
+# bit more than their share of Plat+ players (about 11% and 2% in late 2026). These weights
+# come from the Azir version (Azir is played more there); for Volibear they're kept as they
+# are, so every Plat+ tier stays covered.
 TIER_WEIGHTS = {"PLATINUM": 0.42, "EMERALD": 0.36, "DIAMOND": 0.16,
                 "MASTER": 0.045, "GRANDMASTER": 0.01, "CHALLENGER": 0.005}
 
@@ -388,7 +390,8 @@ class Crawler:
 #   3. only confirmed players get their full history (up to 100 games) queued; the queue is
 #      processed best-players-first, and a player's queue is dropped if fewer than 15% of
 #      their checked games had the champion;
-#   4. players seen in mid lane in any downloaded game are checked first (Azir is a mid);
+#   4. players seen in top lane in any downloaded game are checked first (Volibear is a
+#      top laner: FOCUS_ROLE, or TOP if every role is kept);
 #   5. the match budget never sits idle: with nothing better to do, recent games of random
 #      Plat+ players are checked, and each game with the champion found confirms a player.
 PLUS_TIERS = list(TIER_WEIGHTS)
@@ -396,8 +399,10 @@ TOP_MASTERIES = 10
 MIN_HIT_RATE = 0.15
 MIN_SEEN_FOR_RATE = 8
 FOCUS_PENDING_TARGET = 300
-FOCUS_ROLE = "MIDDLE"
+FOCUS_ROLE = "TOP"
 UNVERIFIED = "UNVERIFIED"     # tier of players met in games, until their rank is checked
+SCOUTS = {"TOP": "top laners", "JUNGLE": "junglers", "MIDDLE": "mid laners", "BOTTOM": "bot laners",
+          "UTILITY": "supports"}
 EXPLORE_RATE = 0.03           # expected share of random games with the champion
 PINPOINT_BEFORE_S = 90 * 60   # games that started up to 90 min before the last play time...
 PINPOINT_AFTER_S = 10 * 60    # ... or up to 10 min after
@@ -519,7 +524,7 @@ class Screener:
             " AND platform = ? ORDER BY focus_last DESC LIMIT 1", (*PLUS_TIERS, self.platform)).fetchone()
         if row:
             return row
-        # Then players seen in mid lane in downloaded games (newest first).
+        # Then players seen in the focus role (top lane) in downloaded games (newest first).
         row = self.con.execute(
             "SELECT puuid, tier FROM players WHERE screened = 0 AND mid_seen = 1 AND platform = ?"
             " ORDER BY rowid DESC LIMIT 1", (self.platform,)).fetchone()
@@ -572,7 +577,7 @@ class FocusCrawler(Crawler):
         if db_path is None:
             raise ValueError("FocusCrawler needs db_path (each thread opens its own connection)")
         self.focus = settings.focus_champ
-        self.role = settings.focus_role          # MIDDLE: only games with the champion in mid
+        self.role = settings.focus_role          # TOP: only games with the champion in top
         self.scout_role = self.role or FOCUS_ROLE
         self.platforms = platforms
         self.region = REGION_OF.get(platforms[0], settings.region)
@@ -631,7 +636,9 @@ class FocusCrawler(Crawler):
         has = any(not self.role or role_of(p) == self.role for p in mine)
         self.reject_reason = pool.OTHER_ROLE if mine and not has else pool.CHECKED
         server = platform_of((match.get("metadata") or {}).get("matchId")) or self.platform
-        # Mid laners of this (Plat+) game: likely players of a mid champion, checked first.
+        # Laners of this (Plat+) game in the champion's role (top): likely players of a top
+        # laner like it, checked first. (The column is still called mid_seen, from the
+        # Azir version.)
         mids = [(p["puuid"], UNVERIFIED, server) for p in parts
                 if p.get("puuid") and (p.get("teamPosition") or "").upper() == self.scout_role
                 and int(p.get("championId", 0)) != self.focus]
@@ -905,7 +912,7 @@ class FocusCrawler(Crawler):
         return (f"[{time.strftime('%H:%M:%S')}]{where} stored {self.stored} new{total}"
                 f" | last 10 min ~{recent:.0f}/h (since start ~{rate:.0f}/h)"
                 f" | hit rate {hit} | queued {pending} | players: {mains} play it, {confirmed} confirmed"
-                f" (checked {checked}, mids to check {mids})")
+                f" (checked {checked}, {SCOUTS.get(self.scout_role, 'laners')} to check {mids})")
 
     def _upgrade(self) -> None:
         """First run of this mode or of a newer player rule: clean up what the old one left."""
@@ -1020,7 +1027,7 @@ def world_lines(con: sqlite3.Connection, settings: Settings, platforms: list) ->
         by = pool.games_by_server(con, settings.focus_champ, dbm.now() - settings.crawl_days * 86400, role=role)
         name = pool.CHAMP_NAMES.get(settings.focus_champ, f"champion {settings.focus_champ}")
         if role:
-            name += f" {ROLE_LABELS[role].lower()}"        # "Azir mid games by server"
+            name += f" {ROLE_LABELS[role].lower()}"        # "Volibear top games by server"
         have = sorted((p for p in platforms if by.get(p)), key=lambda p: -by[p])
         line = (f"  {name} games by server (last {settings.crawl_days} days): "
                 + (", ".join(f"{PLATFORM_LABELS.get(p, p.upper())} {by[p]:,}" for p in have) or "none yet"))

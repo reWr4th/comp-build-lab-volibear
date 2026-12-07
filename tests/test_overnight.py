@@ -38,8 +38,8 @@ class OvernightTest(unittest.TestCase):
         dd = fake_ddragon()
         rng = random.Random(5)
         pools = build_pools(dd, rng)
-        focus = pools.champs["MIDDLE"][0]
-        games = [make_game(rng, dd, pools, gid, focus=Focus(focus, "MIDDLE", rate=0.5),
+        focus = pools.champs["TOP"][0]
+        games = [make_game(rng, dd, pools, gid, focus=Focus(focus, "TOP", rate=0.5),
                            created_ms=NOW_MS - 7200_000) for gid in range(1, 61)]
         fake = FakeRiot(games, focus)
         paths = Paths(Path(tempfile.mkdtemp(prefix="cbl-night-"))).ensure()
