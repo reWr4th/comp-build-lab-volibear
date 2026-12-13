@@ -8,7 +8,6 @@ import tempfile
 import time
 import unittest
 from pathlib import Path
-from unittest import mock
 
 from cbl import config
 from cbl import db as dbm
@@ -206,7 +205,7 @@ class StorageTest(unittest.TestCase):
         os.environ["FOCUS_CHAMPION"] = str(self.focus)
         try:
             out = io.StringIO()
-            with contextlib.redirect_stdout(out), mock.patch("cbl.ddragon.latest_version", lambda: "99.4.1"):
+            with contextlib.redirect_stdout(out):
                 from cbl.__main__ import main
                 main(["prune"])                      # crawler "running": no shrinking
                 storage.mark_stopped(dbm.connect(self.paths.db))
@@ -222,10 +221,12 @@ class StorageTest(unittest.TestCase):
         text = out.getvalue()
         other, none = every(self.ids, kinds=("other",)), every(self.ids, kinds=("none",))
         self.assertIn(f"Removed {len(other) + len(none)} games without champion {self.focus} in top", text)
-        self.assertIn(f"Removed {len(self.ids['99.1']['main'])} games of patch 99.1 (kept: 99.2, 99.3, 99.4).", text)
+        self.assertIn(f"Removed {len(self.ids['99.1']['main'])} games of patch 99.1, 4 or more patches old"
+                      " (kept: 99.2, 99.3, 99.4).", text)
         self.assertIn("The crawler is running, so the file can't be made smaller now", text)
         self.assertIn(f"Every game has champion {self.focus} in top: nothing to remove for FOCUS_ROLE.", text)
-        self.assertIn(f"Removed {len(self.ids['99.2']['main'])} games of patch 99.2 (kept: 99.3, 99.4).", text)
+        self.assertIn(f"Removed {len(self.ids['99.2']['main'])} games of patch 99.2, 3 or more patches old"
+                      " (kept: 99.3, 99.4).", text)
         self.assertIn("Database: ", text)
         self.assertIn("Storage: ", text)
         self.assertIn("games removed (old patches, or without the champion in its role", text)

@@ -13,6 +13,7 @@ smaller.
 """
 from __future__ import annotations
 
+import os
 import sqlite3
 import time
 from pathlib import Path
@@ -62,29 +63,86 @@ def patches(con: sqlite3.Connection) -> list[str]:
                   key=patch_key)
 
 
-def kept_patches(con: sqlite3.Connection, keep: int, live: str | None = None) -> list[str]:
-    """The `keep` newest patches, counting `live` (the patch out now, from Data Dragon) even
-    with no games of it yet: once the limit (MAX_GAMES) is reached nothing new is stored, so
-    a new patch would never show up in the database otherwise."""
+def live_patch(timeout: float = 10.0) -> str | None:
+    """The patch that is out now, from Data Dragon (None when it can't be reached).
+    CBL_LIVE_PATCH in the environment overrides it ("off" = don't ask; the tests use it)."""
+    forced = os.environ.get("CBL_LIVE_PATCH")
+    if forced:
+        return None if forced.lower() == "off" else forced
+    try:
+        import json
+        import urllib.request
+        from .ddragon import CDN
+        from .parse import patch_of
+        req = urllib.request.Request(f"{CDN}/api/versions.json", headers={"User-Agent": "comp-build-lab/0.1"})
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            patch = patch_of(json.loads(resp.read().decode("utf-8"))[0])
+        return None if patch == "unknown" else patch
+    except Exception:
+        return None
+
+
+def newest_patches(con: sqlite3.Connection, n: int, live: str | None = None) -> list[str]:
+    """The `n` newest patches: those with games in the database and, if it's newer, the patch
+    out now (`live`), even with no games of it yet."""
     every = set(patches(con)) | ({live} if live and live != "unknown" else set())
-    return sorted(every, key=patch_key)[-keep:] if keep > 0 else sorted(every, key=patch_key)
+    every = sorted(every, key=patch_key)
+    return every[-n:] if n > 0 else every
 
 
-def old_patches(con: sqlite3.Connection, keep: int, live: str | None = None) -> list[str]:
-    kept = set(kept_patches(con, keep, live))
+def kept_patches(con: sqlite3.Connection, keep: int) -> list[str]:
+    """The `keep` newest patches with games in the database: prune and the crawler's cleanup
+    only remove games of older ones (with keep = 3: 4 or more patches old)."""
+    return newest_patches(con, keep)
+
+
+def old_patches(con: sqlite3.Connection, keep: int) -> list[str]:
+    kept = set(kept_patches(con, keep))
     return [p for p in patches(con) if p not in kept]
 
 
-def limit_line(con: sqlite3.Connection, settings: Settings) -> str | None:
-    """'Volibear in top: 40,000 games of 65,536 (61.0%), the limit (MAX_GAMES)'."""
+def counted_patches(con: sqlite3.Connection, settings: Settings, live: str | None = None) -> list[str]:
+    """The patches whose games count towards MAX_GAMES: the ones the build uses (the
+    STATS_PATCHES newest, 2). The patch out now counts as the newest even before the
+    database has a game of it, so a full database gets room again when a new patch is out
+    (the oldest of the two stops counting; its games stay for build --patches 3)."""
+    return newest_patches(con, max(1, settings.stats_patches), live)
+
+
+def games_in(con: sqlite3.Connection, focus: int, role: str, patches_: list[str]) -> int:
+    """Stored games with the champion (in `role`) of these patches."""
+    if not patches_:
+        return 0
+    q = ",".join("?" * len(patches_))
+    has, hargs = pool.has_focus("m", focus, role)
+    return con.execute(f"SELECT COUNT(*) FROM matches m WHERE m.patch IN ({q}) AND {has}",
+                       (*patches_, *hargs)).fetchone()[0]
+
+
+def patch_list(patches_: list[str]) -> str:
+    """'patches 16.22 and 16.23', 'patch 16.23'."""
+    if len(patches_) == 1:
+        return f"patch {patches_[0]}"
+    return "patches " + " and ".join([", ".join(patches_[:-1]), patches_[-1]])
+
+
+def limit_line(con: sqlite3.Connection, settings: Settings, live: str | None = None) -> str | None:
+    """'Volibear in top: 40,000 games of 65,536 in patches 16.22 and 16.23 (61.0%), the limit
+    (MAX_GAMES); 12,345 more in older patches'."""
     if not settings.focus_champ:
         return None
-    n = pool.focus_games(con, settings.focus_champ, settings.focus_role)
-    who = pool.with_role(settings.focus_champ, settings.focus_role)
+    focus, role = settings.focus_champ, settings.focus_role
+    who = pool.with_role(focus, role)
+    total = pool.focus_games(con, focus, role)
     if not settings.max_games:
-        return f"{who}: {n:,} games (no limit: MAX_GAMES=0)"
-    full = " - full: nothing more is collected until prune makes room" if n >= settings.max_games else ""
-    return f"{who}: {n:,} games of {settings.max_games:,} ({n / settings.max_games:.1%}), the limit (MAX_GAMES){full}"
+        return f"{who}: {total:,} games (no limit: MAX_GAMES=0)"
+    counted = counted_patches(con, settings, live)
+    n = games_in(con, focus, role, counted)
+    where = f" in {patch_list(counted)}" if counted else ""
+    full = " - full: nothing more is collected until a new patch is out" if n >= settings.max_games else ""
+    older = f"; {total - n:,} more in older patches (kept for build --patches 3)" if total > n else ""
+    return (f"{who}: {n:,} games of {settings.max_games:,}{where} ({n / settings.max_games:.1%}),"
+            f" the limit (MAX_GAMES){full}{older}")
 
 
 def _table_exists(con: sqlite3.Connection, name: str) -> bool:

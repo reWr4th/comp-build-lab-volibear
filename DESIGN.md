@@ -268,18 +268,23 @@ crawler  ──►  SQLite (data/cbl.db)  ──►  build  ──►  data/stat
   players who play Volibear elsewhere are dropped by the hit-rate rule. The pool status
   counts such games as analyzed, not as Volibear top games.
   Limit: `MAX_GAMES` (65,536 = 2^16, close to the ~60k games the matchup effects need)
-  caps the Volibear top games in the database. `GameLimit` is shared by the regions: a slot is
-  reserved after a game passes the role check and before its timeline is downloaded, kept
-  if the game is stored and given back if not, so the regions stop at exactly the limit
-  and nothing is downloaded past it. Full means the run ends; the next run ends at once.
-  Room comes from `prune`, which counts the patch Data Dragon says is out as the newest
-  even with no games of it (a full database can't store one, so the patch would never
-  appear otherwise); the crawler's own cleanup only counts patches in the database.
+  caps the games with the champion in the role in the patches the build uses: the
+  `STATS_PATCHES` (2) newest of the patches in the database plus the patch Data Dragon says
+  is out (a full database can't store a game of a new patch, so it would never appear
+  otherwise). The run asks Data Dragon at the start and every 30 minutes and works the
+  patches out again every 5 minutes; when they change, the count is taken again. Games of
+  older patches (the 3rd, kept for `build --patches 3`) are stored without counting.
+  `GameLimit` is shared by the regions: a slot is reserved after a counted game passes the
+  role check and before its timeline is downloaded, kept if the game is stored and given
+  back if not, so the regions stop at exactly the limit and nothing counted is downloaded
+  past it. Full means the run ends; the next run ends at once, until a new patch is out.
   Storage (`cbl/storage.py`): a game is ~5 KB (compressed int32 blobs + 10 participant
   rows), ~3 KB more in the build tables while it's in the build's patches. The build reads
   only the `STATS_PATCHES` newest patches, so the crawler deletes games of patches older
-  than the `KEEP_PATCHES` (3) newest, and games without Volibear in `FOCUS_ROLE`, at the start
-  and every 6 hours. A deleted game leaves a
+  than the `KEEP_PATCHES` (3) newest in the database (4 or more patches old), and games
+  without Volibear in `FOCUS_ROLE`: at the start, every 6 hours, within 5 minutes of a new
+  patch's first games, and when a run ends. `prune` deletes the same (4+ patches old by
+  default). A deleted game leaves a
   row in `pruned` (ID, date, rank, had-the-champion), which the queue checks and the pool
   status count, so nothing is downloaded twice and coverage figures don't drop; IDs of
   checked games older than the crawl window are cut per server by game ID. Deleting doesn't

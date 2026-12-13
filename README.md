@@ -116,16 +116,19 @@ removed when the crawler starts, or right away with `python -m cbl prune` (see D
 
 ### Game limit
 
-The crawler stops at 65,536 Volibear top games (2^16), about what the recommendations need
-against any comp (`MAX_GAMES` in `.env`; `0` for no limit). The `All servers` line shows how
-far along it is (`18,950 of 65,536 in total (28.9%)`), and `python -m cbl status` shows the
-count too. The regions reserve a slot before downloading a game, so together they stop at
-exactly the limit.
+The crawler stops at 65,536 Volibear top games (2^16) in the 2 newest patches, the ones
+the build uses: about what the recommendations need against any comp (`MAX_GAMES` in `.env`;
+`0` for no limit). Games of the 3rd newest patch are still collected and kept, for
+`build --patches 3` early in a new patch, but they don't count. The `All servers` line shows
+how far along it is (`18,950 of 65,536 in patches 16.22 and 16.23 (28.9%)`), and
+`python -m cbl status` shows the count too. The regions reserve a slot before downloading a
+game, so together they stop at exactly the limit.
 
-Once it's full, the crawler says so and stops, and starting it again does nothing until
-there's room. When a new patch is out, run `python -m cbl prune`: it removes the oldest
-patch. It asks Data Dragon which patch is out now, so it works even though no game of the
-new patch could be stored yet. `python -m cbl prune --keep 2` makes room right away.
+Once it's full, the crawler says so and stops, and starting it again does nothing until a
+new patch is out. Then start it again: it asks Data Dragon which patch is out now, so the
+limit counts the new patch and the one before it right away, even before any game of the
+new patch is stored, and there's room again. A run that is going when the patch comes out
+moves to it by itself within half an hour.
 
 ### Servers
 
@@ -230,15 +233,17 @@ In the morning, if the status lines are still coming, it ran all night. Stop it 
 ### Disk space
 
 A game takes about 5 KB in the database, plus about 3 KB of build tables while it's in the
-two patches the build uses: the 65,536-game limit is roughly 0.5 GB. The rest of a big
+two patches the build uses: the 65,536 games of the limit are roughly 0.5 GB, and the 3rd
+patch, kept without counting, up to about as much again. The rest of a big
 database is mostly bookkeeping (players found and checked, games checked without Volibear)
 and space that SQLite keeps after rows are deleted. `python -m cbl status` shows the size and
 roughly what takes it.
 
 The build only uses the newest patches, so the crawler removes games of older patches on
-its own: it keeps the 3 newest (the 2 the build uses, plus one for `build --patches 3` on
-patch day; with a patch every two weeks, the 28 days the crawler searches stay inside those
-3). It also removes games without Volibear in top (`FOCUS_ROLE`). A removed game leaves only
+its own: it keeps the 3 newest patches in the database (the 2 the build uses, plus the 3rd for
+`build --patches 3` early in a new patch) and removes games 4 or more patches old, as soon as
+the first games of a new patch are in. It also removes games without Volibear in top
+(`FOCUS_ROLE`). A removed game leaves only
 its ID, so it's never downloaded again, and the pool status still counts it. Set
 `KEEP_PATCHES` in `.env` to keep more patches, or `0` to keep them all.
 
@@ -249,9 +254,9 @@ growing but doesn't get smaller. To make it smaller, stop the crawler and run:
 python -m cbl prune
 ```
 
-It removes games without Volibear in top and the old patches right away (`--keep 2` keeps
-only the two patches the build uses), clears IDs of checked games older than the crawl
-window, and rewrites the file without the empty space. That takes a minute or two and needs
+It removes games without Volibear in top and games 4 or more patches old right away (the 3
+newest patches in the database stay; `--keep 2` would also remove the 3rd), clears IDs of
+checked games older than the crawl window, and rewrites the file without the empty space. That takes a minute or two and needs
 some free disk space while it runs. Run `python -m cbl build` afterwards so the stats match.
 
 ## Build the stats and open the app
@@ -295,10 +300,10 @@ Tests: `python -m unittest discover -s tests -t .`
 | `RIOT_API_KEY` | | Your key from developer.riotgames.com |
 | `FOCUS_CHAMPION` | 106 (Volibear) | Champion id to collect games for; `0` = all games, like the original |
 | `FOCUS_ROLE` | top | Keep only games with that champion in this role: `top`, `jungle`, `mid`, `bot`, `support`, or `all` |
-| `MAX_GAMES` | 65536 | Stop collecting at this many games with that champion (in that role); `0` = no limit |
+| `MAX_GAMES` | 65536 | Stop collecting at this many games with that champion (in that role) in the patches the build uses (`STATS_PATCHES`); `0` = no limit |
 | `CRAWL_DAYS` | 28 | Only collect games from the last N days (about 2 patches) |
 | `STATS_PATCHES` | 2 | Build stats from the N most recent patches |
-| `KEEP_PATCHES` | 3 | The crawler removes games of older patches to save space (`0` = keep everything; never fewer than `STATS_PATCHES`) |
+| `KEEP_PATCHES` | 3 | Patches kept in the database; older ones are removed to save space (`0` = keep everything; never fewer than `STATS_PATCHES`) |
 | `MIN_GAMES` | 150 | Games needed before a role gets stats |
 | `PLATFORMS` | all | Servers to crawl: `all`, or names like `EUW, KR, NA` or regions like `europe, asia` |
 | `PLATFORM` | `euw1` | Home server: the one the pool status measures |

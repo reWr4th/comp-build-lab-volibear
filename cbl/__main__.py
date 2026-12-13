@@ -130,8 +130,8 @@ def cmd_status(args, settings: Settings) -> None:
         for role, k in con.execute("SELECT role, COUNT(*) FROM participants WHERE champ = ? GROUP BY role"
                                    " ORDER BY 2 DESC", (f,)):
             print(f"  {role or '(no role)':>12}: {k}")
-        from .storage import limit_line
-        print(limit_line(con, settings))
+        from .storage import limit_line, live_patch
+        print(limit_line(con, settings, live_patch()))
         window = int(time.time()) - settings.crawl_days * 86400
         found = con.execute("SELECT COUNT(*) FROM players WHERE focus_last >= ? AND tier IN"
                             " ('PLATINUM','EMERALD','DIAMOND','MASTER','GRANDMASTER','CHALLENGER')",
@@ -204,29 +204,22 @@ def cmd_prune(args, settings: Settings) -> None:
               else f"Every game has {storage.pool.CHAMP_NAMES.get(focus, f'champion {focus}')} in"
                    f" {storage.ROLE_LABELS[role].lower()}: nothing to remove for FOCUS_ROLE.")
     have = storage.patches(con)
-    try:            # the patch out now: it counts as the newest even with no games of it yet
-        from .ddragon import latest_version
-        from .parse import patch_of
-        live = patch_of(latest_version())
-    except Exception:
-        live = None     # offline: only the patches in the database count
-    kept = storage.kept_patches(con, keep, live)
-    old = storage.old_patches(con, keep, live)
-    shown = ", ".join(p if p in have else f"{p} (out now, no games yet)" for p in kept)
+    kept = storage.kept_patches(con, keep)
+    old = storage.old_patches(con, keep)
     if keep < settings.stats_patches:
         print(f"Note: the build uses the {settings.stats_patches} newest patches (STATS_PATCHES); "
               f"with {keep} kept it will only have {keep}.")
     if old:
         n = storage.remove_patches(con, old, focus, role)
-        print(f"Removed {n:,} games of patch {', '.join(old)} (kept: {shown}).")
+        print(f"Removed {n:,} games of patch {', '.join(old)}, {keep + 1} or more patches old"
+              f" (kept: {', '.join(kept)}).")
     else:
-        newest = f"; the newest patch is {live}" if live else " (couldn't check for a new patch)"
         print(f"No old patches to remove: the database has {len(have)} ({', '.join(have) or 'none'}),"
-              f" and the {keep} newest are kept{newest}.")
+              f" and the {keep} newest are kept.")
     tidy = storage.tidy(con, settings.crawl_days)
     if tidy:
         print(f"Removed {tidy:,} IDs of checked games older than the {settings.crawl_days}-day crawl window.")
-    line = storage.limit_line(con, settings)
+    line = storage.limit_line(con, settings, storage.live_patch())
     if line:
         print(line)
     running = storage.crawler_running(con)

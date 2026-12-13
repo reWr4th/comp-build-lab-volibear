@@ -28,8 +28,8 @@ from pathlib import Path
 from . import db as dbm
 from . import pool, storage
 from .config import (APEX_TIERS, DIVISION_TIERS, DIVISIONS, PLATFORM_LABELS, RANKED_SOLO_QUEUE,
-                     REGION_OF, ROLE_LABELS, Settings, platform_of)
-from .parse import PARSER_VERSION, SkipMatch, check_match, parse, role_of
+                     REGION_OF, ROLE_LABELS, Settings, patch_key, platform_of)
+from .parse import PARSER_VERSION, SkipMatch, check_match, parse, patch_of, role_of
 from .riot import RiotClient, RiotHTTPError, RiotKeyError, say
 
 PENDING_TARGET = 150   # keep about this many match IDs queued
@@ -287,8 +287,11 @@ class Crawler:
         self.con.commit()
         if not accepted:
             return self._skip(match_id, self.reject_reason)
-        if self.limit is not None and not self.limit.take():
-            return None     # no room (MAX_GAMES): it stays queued until prune makes room
+        # Only games of the patches the build uses count towards MAX_GAMES.
+        counted = self.limit is not None and self.limit.counts(
+            patch_of((match.get("info") or {}).get("gameVersion", "")))
+        if counted and not self.limit.take():
+            return None     # no room (MAX_GAMES): it stays queued until a new patch makes room
         stored = False
         try:
             timeline = self.client.timeline(match_id)
@@ -307,7 +310,7 @@ class Crawler:
             stored = True
             self.stored += 1
         finally:
-            if self.limit is not None:
+            if counted:
                 self.limit.release(stored)
 
     # -- main loop --------------------------------------------------------------------
@@ -414,18 +417,40 @@ SCREEN_VERSION = "3"          # bump to re-check players screened by an older ru
 POOL_LOG_S = 15 * 60          # print the pool status (cbl/pool.py) every 15 minutes
 PRUNE_EVERY_S = 6 * 3600      # remove games of old patches (KEEP_PATCHES) this often
 TOTAL_LINE_S = 60             # the "All servers" line, with several regions
+PATCH_CHECK_S = 300           # how often a run checks whether a new patch moved the limit
+LIVE_CHECK_S = 1800           # ... and asks Data Dragon which patch is out
 
 
 class GameLimit:
-    """MAX_GAMES: how many games with the champion (in the focus role) the database may hold.
-    Shared by all regions of a run. A slot is reserved before a game's timeline is downloaded
-    and kept only if the game is stored, so together the regions stop exactly at the limit."""
+    """MAX_GAMES: how many games with the champion (in the focus role) of the patches the
+    build uses (the 2 newest) the database may hold. Games of older patches (the 3rd, kept
+    for build --patches 3) are stored without counting. Shared by all regions of a run: a
+    slot is reserved before a counted game's timeline is downloaded and kept only if the game
+    is stored, so together the regions stop exactly at the limit."""
 
-    def __init__(self, limit: int, stored: int):
+    def __init__(self, limit: int, stored: int, patches: list | None = None, size: int = 2):
         self.limit = max(0, int(limit or 0))     # 0 = no limit
-        self.stored = stored                     # games in the database (counted at the start)
-        self.reserved = 0                        # games being downloaded right now
+        self.stored = stored                     # counted games in the database
+        self.reserved = 0                        # counted games being downloaded right now
+        self.patches: list = list(patches or [])  # the patches that count ([] = every game counts)
+        self.size = size                         # how many patches count (STATS_PATCHES)
         self.lock = threading.Lock()
+
+    def counts(self, patch: str | None) -> bool:
+        """Whether a game of this patch counts: one of the counted patches; a newer one (out
+        since they were worked out); or an older one while fewer patches than STATS_PATCHES
+        are known (a new database). The run checks the patches again every few minutes."""
+        if not self.patches or patch in self.patches:
+            return True
+        if not patch or patch == "unknown":
+            return False
+        return patch_key(patch) > patch_key(self.patches[-1]) or len(self.patches) < self.size
+
+    def move(self, patches: list, stored: int) -> None:
+        """A new patch is out: count the games of these patches from now on."""
+        with self.lock:
+            self.patches = list(patches)
+            self.stored = stored
 
     def full(self) -> bool:
         return bool(self.limit) and self.stored >= self.limit
@@ -447,17 +472,20 @@ class GameLimit:
             self.stored += int(stored)
 
     def progress(self, total: int | None = None) -> str:
-        """'40,000 of 65,536 in total (61.0%)'."""
+        """'40,000 of 65,536 in patches 16.22 and 16.23 (61.0%)'."""
         total = self.stored if total is None else total
         if not self.limit:
             return f"{total:,} total"
-        return f"{total:,} of {self.limit:,} in total ({total / self.limit:.1%})"
+        where = f" in {storage.patch_list(self.patches)}" if self.patches else " in total"
+        return f"{total:,} of {self.limit:,}{where} ({total / self.limit:.1%})"
 
 
-def limit_message(limit: int, who: str) -> str:
-    return (f"Reached the limit of {limit:,} games with {who} (MAX_GAMES in .env): nothing more is"
-            " collected until there's room. When a new patch comes out, run python -m cbl prune to"
-            " remove the oldest one (or python -m cbl prune --keep 2 to make room now).")
+def limit_message(limit: GameLimit, who: str) -> str:
+    where = f" in {storage.patch_list(limit.patches)}" if limit.patches else ""
+    return (f"Reached the limit of {limit.limit:,} games with {who}{where} (MAX_GAMES in .env):"
+            " nothing more is collected until a new patch is out. Then start the crawler again:"
+            " the limit counts the new patch and the one before it, so there's room again (the"
+            " older patch's games stay, for build --patches 3).")
 
 
 def weighted_tier_order(rng: random.Random) -> list[str]:
@@ -1057,11 +1085,15 @@ def run_world(crawlers: list, hours: float | None = None, max_matches: int | Non
     storage.mark_alive(con)
     storage.auto_prune(con, first.settings, log)
     who = pool.with_role(first.focus, first.role)
-    limit = GameLimit(first.settings.max_games, _focus_games(con, first.focus, first.role))
+    live = storage.live_patch()          # the patch out now (Data Dragon), None if unreachable
+    counted = storage.counted_patches(con, first.settings, live)
+    limit = GameLimit(first.settings.max_games, storage.games_in(con, first.focus, first.role, counted),
+                      counted, size=max(1, first.settings.stats_patches))
     if limit.full():
-        log(limit_message(limit.limit, who))
+        log(limit_message(limit, who))
         storage.mark_stopped(con)
-        log(f"Done: {limit.stored} games with {who} in the database. Next: python -m cbl build")
+        log(f"Done: {_focus_games(con, first.focus, first.role)} games with {who} in the database."
+            " Next: python -m cbl build")
         return
     stop = threading.Event()
     world = {"clients": [x for c in crawlers for x in (c.client, *c.screener_clients.values())],
@@ -1082,7 +1114,7 @@ def run_world(crawlers: list, hours: float | None = None, max_matches: int | Non
         t.start()
     last_block = 0.0
     last_total = time.time()
-    last_alive = last_prune = time.time()
+    last_alive = last_prune = last_patches = last_live = time.time()
     hist: list = []
     error = None
     try:
@@ -1107,13 +1139,30 @@ def run_world(crawlers: list, hours: float | None = None, max_matches: int | Non
                     _rollback(con)
                     if not _busy(err):
                         report_error(log, first.error_log, "cleanup", err)
+            if time.time() - last_patches >= PATCH_CHECK_S:
+                last_patches = time.time()
+                try:
+                    if time.time() - last_live >= LIVE_CHECK_S:
+                        last_live = time.time()
+                        live = storage.live_patch() or live
+                    now = storage.counted_patches(con, first.settings, live)
+                    if now and now != limit.patches:     # a new patch is out
+                        limit.move(now, storage.games_in(con, first.focus, first.role, now))
+                        log(f"Patch {now[-1]} is out: the limit now counts {limit.progress()}.")
+                    keep = storage.keep_count(first.settings)
+                    if keep and storage.old_patches(con, keep):   # the new patch made one 4 patches old
+                        storage.auto_prune(con, first.settings, log)
+                except Exception as err:   # housekeeping must never stop the crawler
+                    _rollback(con)
+                    if not _busy(err):
+                        report_error(log, first.error_log, "patch check", err)
             if len(crawlers) > 1 and time.time() - last_total >= TOTAL_LINE_S:
                 last_total = time.time()
                 try:
                     stored = sum(c.stored for c in crawlers)
                     recent, rate = _rates(hist, stored, start)
                     total = _focus_games(con, first.focus, first.role)
-                    what = f", {limit.progress(total)}" if limit.limit else f" ({total:,} total)"
+                    what = f", {limit.progress()}" if limit.limit else f" ({total:,} total)"
                     log(f"[{time.strftime('%H:%M:%S')}] All servers: stored {stored} new{what}"
                         f" | last 10 min ~{recent:.0f}/h (since start ~{rate:.0f}/h)")
                 except Exception as err:   # a status line must never stop the crawler
@@ -1141,7 +1190,12 @@ def run_world(crawlers: list, hours: float | None = None, max_matches: int | Non
     if error:
         log(f"\n{error}")
         sys.exit(2)
+    try:
+        storage.auto_prune(con, first.settings, log)   # e.g. a new patch made one 4 patches old
+    except sqlite3.Error as err:
+        _rollback(con)
+        report_error(log, first.error_log, "cleanup", err)
     if limit.full():
-        log(limit_message(limit.limit, who))
+        log(limit_message(limit, who))
     total = _focus_games(con, first.focus, first.role)
     log(f"Done: {total} games with {who} in the database. Next: python -m cbl build")
